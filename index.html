@@ -316,29 +316,74 @@
     }
   });
 
-  const syncVal = (id) => { document.getElementById(`val-${id}`).innerText = els[id === 'marginSize' ? 'marginSize' : id].value; };
-  const addTrigger = (element, isInput = false) => {
-    element.addEventListener(isInput ? 'input' : 'change', () => {
-      if (element.type === 'range') syncVal(element.id.split('-').pop());
-      if (state.items.length > 0) {
-        const current = state.items[state.currentIndex];
-        if (current) {
-          current.date = els.date.value;
-          current.world = els.world.value;
-        }
-      }
-      updateCanvas();
-    });
-  };
+  // Keep editor preferences and directly edited text on this device. Photos and imported metadata stay in memory.
+  const storageKey = 'vrc-photo-organization:editor-settings:v1';
+  const rangeFields = { size: 'size', marginSize: 'margin', crisp: 'crisp', warm: 'warm', cool: 'cool' };
+  const settingsFields = [
+    'actualSize', 'showDate', 'showWorld', 'showComment', 'inlineLayout', 'date', 'world', 'comment',
+    'fontPreset', 'customFont', 'fontColor', 'bold', 'shadow', 'position',
+    'whiteFrame', 'textInMargin', 'overlayFrame', 'overlaySelect', ...Object.keys(rangeFields),
+    'autoProp', 'propComment', 'saveTxt', 'fileWorldName', 'fileWorldId'
+  ];
 
-  ['date', 'world', 'comment', 'customFont', 'fontColor', 'propComment'].forEach(id => addTrigger(els[id], true));
-  ['showDate', 'showWorld', 'showComment', 'inlineLayout', 'autoProp', 'saveTxt', 'fileWorldName', 'fileWorldId', 'bold', 'shadow', 'position', 'whiteFrame', 'textInMargin', 'overlayFrame', 'overlaySelect', 'fontPreset'].forEach(id => addTrigger(els[id], false));
-  ['size', 'marginSize', 'crisp', 'warm', 'cool'].forEach(id => addTrigger(els[id], true));
+  function readSettings() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey));
+      return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+    } catch {
+      return {};
+    }
+  }
 
-  els.actualSize.addEventListener('change', e => { els.canvas.className = e.target.checked ? '' : 'fit-view'; });
-  els.fontPreset.addEventListener('change', e => { els.customFont.style.display = e.target.value === 'custom' ? 'block' : 'none'; updateCanvas(); });
-  els.whiteFrame.addEventListener('change', e => { els.marginSize.disabled = !e.target.checked; els.textInMargin.disabled = !e.target.checked; updateCanvas(); });
-  els.overlayFrame.addEventListener('change', e => { els.overlaySelect.disabled = !e.target.checked; updateCanvas(); });
+  const restoredSettings = readSettings();
+  function saveSetting(id) {
+    const field = els[id];
+    const value = field.type === 'checkbox' ? field.checked : field.value;
+    try {
+      const next = { ...readSettings(), [id]: value };
+      localStorage.setItem(storageKey, JSON.stringify(next));
+    } catch {
+      // The editor also works when the browser blocks local storage.
+    }
+  }
+
+  const syncVal = (id) => { document.getElementById(`val-${rangeFields[id]}`).innerText = els[id].value; };
+  function syncControls() {
+    els.canvas.classList.toggle('fit-view', !els.actualSize.checked);
+    els.customFont.style.display = els.fontPreset.value === 'custom' ? 'block' : 'none';
+    els.marginSize.disabled = !els.whiteFrame.checked;
+    els.textInMargin.disabled = !els.whiteFrame.checked;
+    els.overlaySelect.disabled = !els.overlayFrame.checked;
+    Object.keys(rangeFields).forEach(syncVal);
+  }
+
+  for (const id of settingsFields) {
+    if (!Object.prototype.hasOwnProperty.call(restoredSettings, id)) continue;
+    const field = els[id];
+    const value = restoredSettings[id];
+    if (field.type === 'checkbox') {
+      if (typeof value === 'boolean') field.checked = value;
+    } else if (typeof value === 'string' &&
+      (field.tagName !== 'SELECT' || Array.from(field.options).some(option => option.value === value))) {
+      field.value = value;
+    }
+  }
+  syncControls();
+
+  for (const id of settingsFields) {
+    const field = els[id];
+    const onEdit = () => {
+      const current = state.items[state.currentIndex];
+      if (current && (id === 'date' || id === 'world')) current[id] = field.value;
+      saveSetting(id);
+      syncControls();
+      if (id !== 'actualSize') updateCanvas();
+    };
+    field.addEventListener('change', onEdit);
+    if (field.tagName === 'TEXTAREA' || ['text', 'color', 'range'].includes(field.type)) {
+      field.addEventListener('input', onEdit);
+    }
+  }
 
   els.dropZone.addEventListener('click', () => els.fileInput.click());
   els.dropZone.addEventListener('dragover', e => { e.preventDefault(); els.dropZone.classList.add('dragover'); });
